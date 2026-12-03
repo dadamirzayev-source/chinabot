@@ -1,0 +1,4 @@
+.env
+orders.db
+venv/
+__pycache__/
