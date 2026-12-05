@@ -110,6 +110,7 @@ T = {
     "rep_hint": {"uz": "Ro'yxatni ko'rish uchun holatni tanlang:", "ru": "Выберите статус, чтобы увидеть список:"},
     "rep_empty": {"uz": "Hali buyurtmalar yo'q.", "ru": "Заказов пока нет."},
     "rep_open": {"uz": "Buyurtmani ochish uchun raqamini bosing (masalan /o15).", "ru": "Чтобы открыть заказ, нажмите его номер (например /o15)."},
+    "rep_none": {"uz": "Bu holatda buyurtma yo'q.", "ru": "Заказов с этим статусом нет."},
     "rep_more": {"uz": "… yana {n} ta", "ru": "… и ещё {n}"},
     "rep_back": {"uz": "⬅️ Hisobotga qaytish", "ru": "⬅️ Назад к отчёту"},
     "rep_pcs": {"uz": "dona", "ru": "шт"},
@@ -662,8 +663,6 @@ def report_summary(lang):
     buttons = []
     for s in REPORT_ORDER + [s for s in counts if s not in REPORT_ORDER]:
         n = counts.get(s, 0)
-        if not n:
-            continue
         name = STATUSES.get(s, {}).get(lang, s)
         lines.append(f"{name}: {n}")
         buttons.append(InlineKeyboardButton(text=f"{name} ({n})", callback_data=f"rep:{s}"))
@@ -678,6 +677,8 @@ def report_list(status, lang, limit=40):
             "SELECT * FROM orders WHERE status=? ORDER BY id DESC", (status,)).fetchall()
     name = STATUSES.get(status, {}).get(lang, status)
     lines = [f"{name} — {len(rows)}", ""]
+    if not rows:
+        lines.append(t("rep_none", lang))
     for o in rows[:limit]:
         product = (o["product_text"] or T["photo"][lang]).replace("\n", " ")[:35]
         lines.append(
