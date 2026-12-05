@@ -17,6 +17,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
+    BotCommand,
     BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
@@ -45,7 +46,14 @@ logging.basicConfig(level=logging.INFO)
 
 # ---------------------------------------------------------------- тексты
 T = {
-    "choose_lang": "Tilni tanlang / Выберите язык",
+    "choose_lang": (
+        "🇺🇿 Assalomu alaykum! Qaysi tilda muloqot qilamiz?\n"
+        "🇷🇺 Здравствуйте! На каком языке будем общаться?"
+    ),
+    "lang_set": {
+        "uz": "✅ Til: O'zbekcha. Tilni istalgan vaqtda «🌐 Til» tugmasi yoki /lang buyrug'i orqali o'zgartirishingiz mumkin.",
+        "ru": "✅ Язык: русский. Сменить язык можно в любой момент кнопкой «🌐 Язык» или командой /lang.",
+    },
     "menu": {
         "uz": "Asosiy menyu. Xitoydan istalgan tovarni buyurtma qiling — biz topamiz, kelishamiz va yetkazib beramiz.",
         "ru": "Главное меню. Закажите любой товар из Китая — мы найдём, договоримся и доставим.",
@@ -161,6 +169,12 @@ def get_lang(user_id: int) -> str:
     with db() as c:
         row = c.execute("SELECT lang FROM users WHERE user_id=?", (user_id,)).fetchone()
     return row["lang"] if row and row["lang"] else "ru"
+
+
+def has_lang(user_id: int) -> bool:
+    with db() as c:
+        row = c.execute("SELECT lang FROM users WHERE user_id=?", (user_id,)).fetchone()
+    return bool(row and row["lang"])
 
 
 def set_user(user_id, lang, name, username):
@@ -319,10 +333,19 @@ async def choose_lang(cb: CallbackQuery):
     lang = cb.data.split(":")[1]
     set_user(cb.from_user.id, lang, cb.from_user.full_name, cb.from_user.username)
     await cb.message.delete()
+    await cb.message.answer(t("lang_set", lang))
     await cb.message.answer(t("menu", lang), reply_markup=kb_menu(lang))
     await cb.answer()
 
 
+@router.message(F.chat.type == "private", lambda m: not has_lang(m.from_user.id) and not is_admin(m.from_user.id))
+async def ask_lang_first(msg: Message, state: FSMContext):
+    """Новый клиент написал что угодно, не выбрав язык: сначала спрашиваем язык."""
+    await state.clear()
+    await msg.answer(T["choose_lang"], reply_markup=kb_lang())
+
+
+@router.message(Command("lang"))
 @router.message(F.text.in_({T["btn_lang"]["uz"], T["btn_lang"]["ru"]}))
 async def change_lang(msg: Message):
     await msg.answer(T["choose_lang"], reply_markup=kb_lang())
@@ -658,6 +681,11 @@ async def main():
     bot = Bot(BOT_TOKEN)
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
+    # меню команд в Telegram (кнопка «Меню» слева от поля ввода)
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Начать / Boshlash"),
+        BotCommand(command="lang", description="🌐 Сменить язык / Tilni o'zgartirish"),
+    ])
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
