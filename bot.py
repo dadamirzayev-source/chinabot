@@ -18,6 +18,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     BotCommand,
+    BotCommandScopeChat,
     BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
@@ -66,8 +67,8 @@ T = {
     "btn_skip": {"uz": "⏭ O'tkazib yuborish", "ru": "⏭ Пропустить"},
     "btn_phone": {"uz": "📱 Raqamni yuborish", "ru": "📱 Отправить номер"},
     "ask_product": {
-        "uz": "1/4. Tovarning rasmini yoki havolasini yuboring (1688, Taobao, Pinduoduo, AliExpress va h.k.).",
-        "ru": "1/4. Пришлите фото товара или ссылку (1688, Taobao, Pinduoduo, AliExpress и т.д.).",
+        "uz": "1/4. Tovarning rasmini yoki havolasini yuboring.",
+        "ru": "1/4. Пришлите фото или ссылку на товар.",
     },
     "ask_details": {
         "uz": "2/4. Tafsilotlarni yozing yoki 🎤 ovozli xabar yuboring: o'lcham, rang, model va boshqa talablar.",
@@ -103,6 +104,15 @@ T = {
         "uz": "📦 Buyurtma №{id} holati: {status}",
         "ru": "📦 Статус заказа №{id}: {status}",
     },
+    "btn_report": {"uz": "📊 Hisobot", "ru": "📊 Отчёт"},
+    "rep_title": {"uz": "📊 Buyurtmalar hisoboti (holat bo'yicha)", "ru": "📊 Отчёт по заказам (по статусам)"},
+    "rep_total": {"uz": "Jami", "ru": "Всего"},
+    "rep_hint": {"uz": "Ro'yxatni ko'rish uchun holatni tanlang:", "ru": "Выберите статус, чтобы увидеть список:"},
+    "rep_empty": {"uz": "Hali buyurtmalar yo'q.", "ru": "Заказов пока нет."},
+    "rep_open": {"uz": "Buyurtmani ochish uchun raqamini bosing (masalan /o15).", "ru": "Чтобы открыть заказ, нажмите его номер (например /o15)."},
+    "rep_more": {"uz": "… yana {n} ta", "ru": "… и ещё {n}"},
+    "rep_back": {"uz": "⬅️ Hisobotga qaytish", "ru": "⬅️ Назад к отчёту"},
+    "rep_pcs": {"uz": "dona", "ru": "шт"},
     "f_product": {"uz": "Tovar", "ru": "Товар"},
     "f_details": {"uz": "Tafsilotlar", "ru": "Детали"},
     "f_qty": {"uz": "Soni", "ru": "Кол-во"},
@@ -130,6 +140,7 @@ STATUSES = {
     "done": {"uz": "✅ Topshirildi", "ru": "✅ Выдан"},
     "cancelled": {"uz": "❌ Bekor qilindi", "ru": "❌ Отменён"},
 }
+REPORT_ORDER = ["new", "priced", "accepted", "paid", "ordered", "shipping", "arrived", "done", "cancelled"]
 # Статусы, которые админ переключает кнопками
 ADMIN_STATUS_BUTTONS = ["paid", "ordered", "shipping", "arrived", "done", "cancelled"]
 
@@ -219,12 +230,15 @@ def kb_lang():
     ]])
 
 
-def kb_menu(lang):
-    return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=[
+def kb_menu(lang, uid=None):
+    rows = [
         [KeyboardButton(text=T["btn_new"][lang])],
         [KeyboardButton(text=T["btn_my"][lang]), KeyboardButton(text=T["btn_contact"][lang])],
         [KeyboardButton(text=T["btn_lang"][lang])],
-    ])
+    ]
+    if uid is not None and is_admin(uid):
+        rows.insert(0, [KeyboardButton(text=T["btn_report"][lang])])
+    return ReplyKeyboardMarkup(resize_keyboard=True, keyboard=rows)
 
 
 def kb_cancel(lang, skip=False):
@@ -334,7 +348,7 @@ async def choose_lang(cb: CallbackQuery):
     set_user(cb.from_user.id, lang, cb.from_user.full_name, cb.from_user.username)
     await cb.message.delete()
     await cb.message.answer(t("lang_set", lang))
-    await cb.message.answer(t("menu", lang), reply_markup=kb_menu(lang))
+    await cb.message.answer(t("menu", lang), reply_markup=kb_menu(lang, cb.from_user.id))
     await cb.answer()
 
 
@@ -355,7 +369,7 @@ async def change_lang(msg: Message):
 async def cancel(msg: Message, state: FSMContext):
     lang = get_lang(msg.from_user.id)
     await state.clear()
-    await msg.answer(t("cancelled", lang), reply_markup=kb_menu(lang))
+    await msg.answer(t("cancelled", lang), reply_markup=kb_menu(lang, msg.from_user.id))
 
 
 @router.message(F.text.in_({T["btn_contact"]["uz"], T["btn_contact"]["ru"]}))
@@ -456,14 +470,14 @@ async def confirm_order(cb: CallbackQuery, state: FSMContext, bot: Bot):
     await cb.message.edit_reply_markup(reply_markup=None)
     if cb.data == "confirm:no":
         await state.clear()
-        await cb.message.answer(t("cancelled", lang), reply_markup=kb_menu(lang))
+        await cb.message.answer(t("cancelled", lang), reply_markup=kb_menu(lang, cb.from_user.id))
         await cb.answer()
         return
     data = await state.get_data()
     await state.clear()
     set_user(cb.from_user.id, lang, cb.from_user.full_name, cb.from_user.username)
     order_id = create_order(cb.from_user.id, data)
-    await cb.message.answer(t("sent", lang, id=order_id), reply_markup=kb_menu(lang))
+    await cb.message.answer(t("sent", lang, id=order_id), reply_markup=kb_menu(lang, cb.from_user.id))
     await cb.answer()
 
     # уведомление администратору
@@ -603,15 +617,8 @@ async def admin_orders(msg: Message):
     await msg.answer("Активные заказы:\n\n" + "\n".join(lines) + "\n\nКарточка заказа: /order 15")
 
 
-@router.message(Command("order"))
-async def admin_one_order(msg: Message):
-    if not is_admin(msg.from_user.id):
-        return
-    parts = (msg.text or "").split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await msg.answer("Пример: /order 15")
-        return
-    order = get_order(int(parts[1]))
+async def send_order_card(msg: Message, order_id: int):
+    order = get_order(order_id)
     if not order:
         await msg.answer("Заказ не найден.")
         return
@@ -622,6 +629,95 @@ async def admin_one_order(msg: Message):
         await msg.answer(card, reply_markup=kb_admin(order["id"]))
     if order["voice_id"]:
         await msg.answer_voice(order["voice_id"], caption=f"🎤 Голосовое к заказу №{order['id']}")
+
+
+@router.message(Command("order"))
+async def admin_one_order(msg: Message):
+    if not is_admin(msg.from_user.id):
+        return
+    parts = (msg.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await msg.answer("Пример: /order 15")
+        return
+    await send_order_card(msg, int(parts[1]))
+
+
+@router.message(F.text.regexp(r"^/o(\d+)(@\w+)?$"))
+async def admin_order_short(msg: Message):
+    """Быстрое открытие заказа из отчёта: /o15"""
+    if not is_admin(msg.from_user.id):
+        return
+    await send_order_card(msg, int(msg.text.split("@")[0][2:]))
+
+
+# ---------------------------------------------------------------- отчёт по статусам
+def report_summary(lang):
+    with db() as c:
+        counts = {r["status"]: r["n"] for r in c.execute(
+            "SELECT status, COUNT(*) AS n FROM orders GROUP BY status")}
+    total = sum(counts.values())
+    if not total:
+        return t("rep_empty", lang), None
+    lines = [t("rep_title", lang), ""]
+    buttons = []
+    for s in REPORT_ORDER + [s for s in counts if s not in REPORT_ORDER]:
+        n = counts.get(s, 0)
+        if not n:
+            continue
+        name = STATUSES.get(s, {}).get(lang, s)
+        lines.append(f"{name}: {n}")
+        buttons.append(InlineKeyboardButton(text=f"{name} ({n})", callback_data=f"rep:{s}"))
+    lines += ["", f"{t('rep_total', lang)}: {total}", "", t("rep_hint", lang)]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def report_list(status, lang, limit=40):
+    with db() as c:
+        rows = c.execute(
+            "SELECT * FROM orders WHERE status=? ORDER BY id DESC", (status,)).fetchall()
+    name = STATUSES.get(status, {}).get(lang, status)
+    lines = [f"{name} — {len(rows)}", ""]
+    for o in rows[:limit]:
+        product = (o["product_text"] or T["photo"][lang]).replace("\n", " ")[:35]
+        lines.append(
+            f"/o{o['id']} · {product} · {o['qty']} {T['rep_pcs'][lang]} · {o['phone']}"
+            + (f" · {o['price']}" if o["price"] else "")
+            + f" · {(o['updated_at'] or '')[:10]}"
+        )
+    if len(rows) > limit:
+        lines.append(t("rep_more", lang, n=len(rows) - limit))
+    lines += ["", t("rep_open", lang)]
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=t("rep_back", lang), callback_data="rep:back")]])
+    return "\n".join(lines)[:4000], kb
+
+
+@router.message(Command("report"))
+@router.message(F.text.in_({T["btn_report"]["uz"], T["btn_report"]["ru"]}))
+async def admin_report(msg: Message):
+    if not is_admin(msg.from_user.id):
+        return
+    text, kb = report_summary(get_lang(msg.from_user.id))
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("rep:"))
+async def admin_report_cb(cb: CallbackQuery):
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Нет доступа", show_alert=True)
+        return
+    lang = get_lang(cb.from_user.id)
+    status = cb.data.split(":", 1)[1]
+    if status == "back":
+        text, kb = report_summary(lang)
+    else:
+        text, kb = report_list(status, lang)
+    try:
+        await cb.message.edit_text(text, reply_markup=kb)
+    except Exception:  # noqa: BLE001
+        await cb.message.answer(text, reply_markup=kb)
+    await cb.answer()
 
 
 @router.message(Command("export"))
@@ -686,6 +782,17 @@ async def main():
         BotCommand(command="start", description="Начать / Boshlash"),
         BotCommand(command="lang", description="🌐 Сменить язык / Tilni o'zgartirish"),
     ])
+    for aid in ADMIN_IDS:  # у администратора в меню есть ещё и команды управления
+        try:
+            await bot.set_my_commands([
+                BotCommand(command="report", description="📊 Отчёт по статусам / Hisobot"),
+                BotCommand(command="orders", description="Активные заказы / Faol buyurtmalar"),
+                BotCommand(command="export", description="Выгрузка в Excel / Excelga yuklash"),
+                BotCommand(command="lang", description="🌐 Язык / Til"),
+                BotCommand(command="start", description="Начать / Boshlash"),
+            ], scope=BotCommandScopeChat(chat_id=aid))
+        except Exception as e:  # noqa: BLE001
+            logging.warning("Не удалось задать меню админа %s: %s", aid, e)
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
