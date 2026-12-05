@@ -708,17 +708,19 @@ async def admin_report_cb(cb: CallbackQuery):
     if not is_admin(cb.from_user.id):
         await cb.answer("Нет доступа", show_alert=True)
         return
+    await cb.answer()  # сразу убираем «часики» на кнопке
     lang = get_lang(cb.from_user.id)
     status = cb.data.split(":", 1)[1]
-    if status == "back":
-        text, kb = report_summary(lang)
-    else:
-        text, kb = report_list(status, lang)
     try:
-        await cb.message.edit_text(text, reply_markup=kb)
-    except Exception:  # noqa: BLE001
+        if status == "back":
+            text, kb = report_summary(lang)
+        else:
+            text, kb = report_list(status, lang)
+        # список приходит отдельным новым сообщением, отчёт остаётся на месте
         await cb.message.answer(text, reply_markup=kb)
-    await cb.answer()
+    except Exception as e:  # noqa: BLE001
+        logging.exception("Ошибка отчёта")
+        await cb.message.answer(f"⚠️ Ошибка отчёта: {e}")
 
 
 @router.message(Command("export"))
